@@ -1,9 +1,9 @@
 ---
 title: "AWS Glue - ETL for Beginners"
 date: 2026-10-20
-weight: 2
+weight: 1
 chapter: false
-pre: " <b> 3.2. </b> "
+pre: " <b> 3.1. </b> "
 ---
 
 

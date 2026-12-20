@@ -1,9 +1,9 @@
 ---
 title: "AWS Glue Bookmarks - Incremental Data Processing with Zero Extra Cost"
 date: 2026-11-03
-weight: 4
+weight: 3
 chapter: false
-pre: " <b> 3.4. </b> "
+pre: " <b> 3.3. </b> "
 ---
 
 
