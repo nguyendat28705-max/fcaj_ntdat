@@ -1,6 +1,6 @@
 ---
-title: "AWS Glue Bookmarks - Incremental Data Processing with Zero Extra Cost"
-date: 2026-11-03
+title: "AWS Glue vs AWS Lambda - Which One Fits Your ETL Workload?"
+date: 2026-10-28
 weight: 3
 chapter: false
 pre: " <b> 3.3. </b> "
@@ -8,76 +8,80 @@ pre: " <b> 3.3. </b> "
 
 
 * **Author:** Nguyen Dinh Tan Loc (HelloWorld Group)
-* **Publication Date:** 03/11/2026
-* **Community Forum:** [AWS Study Group VN](https://www.facebook.com/groups/awsstudygroupfcj/permalink/2325017111596581/)
+* **Publication Date:** 28/10/2026
+* **Community Forum:** [AWS Study Group VN](https://www.facebook.com/groups/awsstudygroupfcj/permalink/2319155848849374/)
 
-![AWS Glue Bookmarks](/images/3-BlogsPosted/blog3.png)
-
----
-
-## 1. The Challenge of Scheduled Batch ETL
-
-In S3-based Data Lakes, new files keep arriving every hour or every day from streams or batch uploads.
-
-When you schedule a nightly Glue ETL job on top of that bucket, a very common question comes up:
-* **How do you make the job read only the new files instead of reprocessing the entire historical dataset?**
-* Without some way to remember what was already read, the job defaults to a full scan every single run.
-
-### What Happens Without Incremental Extraction:
-1. **Unnecessary DPU Costs:** As historical data piles up over months, job runtimes keep growing—and so does your DPU bill.
-2. **Duplicate Records:** Re-reading old files can insert duplicate rows into downstream targets that don't have an `UPSERT` or `MERGE` step.
-3. **Extra Tracking Code:** Teams often end up building manual workarounds (storing timestamps in DynamoDB or filtering by date prefixes in code), adding more moving parts to maintain.
-
-AWS Glue handles this out of the box at no extra cost with **Job Bookmarks**.
+![AWS Glue vs AWS Lambda](/images/3-BlogsPosted/blog2.png)
 
 ---
 
-## 2. How AWS Glue Job Bookmarks Work
+## 1. Problem Statement
 
-**AWS Glue Job Bookmarks** is a built-in feature that remembers what data has already been processed across consecutive ETL runs.
+When building serverless data pipelines on AWS, two services come up almost every time for ETL transformations: **AWS Lambda** and **AWS Glue**.
 
-### How It Tracks State:
-* **Amazon S3 Sources:** With Bookmarks enabled, Glue records object metadata from the previous run (last modified timestamps, version IDs, and partition paths). On the next run, it automatically skips already-read objects and sends only newly added files to the Apache Spark cluster.
-* **Relational JDBC Sources:** Bookmarks track monotonically increasing primary keys or update timestamp columns (`updated_at`) to know where the last run stopped.
+Both share the usual benefits of serverless—no servers to manage, automatic scaling, and pay-as-you-go billing. Still, picking the wrong one for your workload can quickly lead to hard failures (timeouts or out-of-memory errors) or an unexpectedly high AWS bill.
 
----
-
-## 3. The Three Configuration States
-
-When setting up a Glue Job, you can choose one of three Bookmark modes depending on what you need:
-
-1. **Enable (Recommended for Production):**
-   * Saves and updates the checkpoint automatically after each successful run.
-   * Ensures strictly incremental processing and prevents duplicate reads.
-2. **Disable:**
-   * Ignores previous checkpoints and runs a full scan of the source.
-   * Useful for one-off full reloads or reorganizing a Data Lake.
-3. **Pause:**
-   * Freezes the checkpoint at the last successful run.
-   * Repeated runs keep reading only files added after that frozen point—very handy during testing and debugging without changing production checkpoints.
+In this post, we compare AWS Glue and AWS Lambda side by side and walk through a simple decision checklist to help you pick the right fit.
 
 ---
 
-## 4. Operational and Cost Benefits
+## 2. Technical Comparison Matrix
 
-* **Much Shorter Runtimes:** Instead of spending hours re-reading hundreds of gigabytes of old data, the job finishes in minutes by focusing on today's new files.
-* **Noticeable DPU Savings:** Because Glue charges by runtime, cutting job duration can reduce ETL compute costs by 70% to 90%.
-* **No Extra Fee:** Job Bookmarks are built right into AWS Glue and cost **nothing extra** to enable or maintain.
+| Evaluation Criteria | AWS Lambda | AWS Glue (ETL Jobs) |
+| :--- | :--- | :--- |
+| **Execution Paradigm** | Micro-container event handler | Distributed multi-node Apache Spark cluster |
+| **Maximum Timeout** | **15 minutes** (Hard quota limit) | Up to **48 hours** or unbounded |
+| **Memory Allocation (RAM)** | 128 MB to 10 GB | Dynamically provisioned via DPUs (1 DPU = 16 GB RAM + 4 vCPUs) |
+| **Ephemeral Disk Storage** | 512 MB to 10 GB (`/tmp`) | Unlimited via distributed cloud storage integration |
+| **Warmup Latency (Cold Start)** | Sub-second (hundreds of milliseconds) | 10 seconds to several minutes for Spark cluster initialization |
+| **Ideal Payload Size** | Micro-batches (< 100 MB per file) | Gigabytes to Terabytes (Enterprise Big Data) |
+| **Billing Model** | Number of invocations + millisecond runtime | DPU-hours billed to the exact second |
 
 ---
 
-## 5. Practical Things to Keep in Mind
+## 3. Matching Each Service to Your Workload
 
-To avoid surprises in production, keep these three habits in mind:
-1. **Stick to Immutable Files:** Job Bookmarks look for newly added files. If an existing file is overwritten in place with the same name and size within a short window, Glue may miss the update. Writing new files with unique or timestamped names keeps tracking reliable.
-2. **Backfilling and Rewinding:** If your transform logic changes and you need to reprocess historical data, you can reset the bookmark from the AWS Console or AWS CLI:
-   ```bash
-   aws glue reset-job-bookmark --job-name my-daily-etl-job
-   ```
-3. **Supported Formats:** Job Bookmarks work best with standard S3 formats like JSON, CSV, Apache Parquet, Apache ORC, and Avro.
+Looking at the limits above, each service naturally fits a different kind of job:
+
+### When to Choose AWS Lambda?
+AWS Lambda works best for **low-latency, event-driven tasks**:
+* **Single File Micro-batches:** When small CSV or JSON files land in S3 (`s3:ObjectCreated:*`), Lambda can run right away to validate fields, extract records, and write them to Amazon DynamoDB or Amazon RDS.
+* **Stream Message Transformation:** Consuming small batches in near real-time from Amazon Kinesis Data Streams or Amazon SQS queues.
+* **Fast Turnaround:** Workloads that need to finish within seconds, where waiting for a Spark cluster to boot up makes no sense.
+
+### When to Choose AWS Glue?
+AWS Glue is a better fit for **heavy distributed batch transformations**:
+* **Large Datasets:** Processing multi-gigabyte or terabyte files that would trigger Out-Of-Memory (OOM) errors inside a single Lambda container.
+* **Complex Relational Operations:** Multi-table distributed joins, heavy group-by aggregations, or large schema normalizations.
+* **Lakehouse Format Conversion:** Converting raw files into columnar, compressed **Apache Parquet** or **ORC**, or working with open table formats like **Apache Iceberg**.
+* **Long-Running Jobs:** Pipelines whose runtime easily goes past Lambda's 15-minute ceiling.
+
+---
+
+## 4. Architecture Decision Matrix
+
+If you are still unsure which one to use, walk through these four quick checks in order:
+
+1. *Is the input an isolated event or small file (< 100 MB) that needs immediate handling?*  
+   $\rightarrow$ **Choose AWS Lambda**.
+2. *Does the dataset reach gigabytes/terabytes or require distributed multi-node joins?*  
+   $\rightarrow$ **Choose AWS Glue**.
+3. *Is there any chance the job will run longer than 15 minutes?*  
+   $\rightarrow$ **Choose AWS Glue**.
+4. *How does cost balance out?*  
+   * For occasional small files: Lambda is cheaper because you only pay by the millisecond.
+   * For heavy datasets: Glue is more practical and cost-effective thanks to distributed parallelism, saving you from manually splitting files across thousands of concurrent Lambdas.
+
+---
+
+## 5. Hybrid Pattern in Real Pipelines
+
+In practice, you don't have to pick only one—many pipelines use both together:
+* **Ingestion Layer:** AWS Lambda validates incoming payloads and handles lightweight preprocessing as soon as files hit S3 Raw.
+* **Batch Transformation:** AWS Glue runs on a schedule (via EventBridge or Step Functions) to aggregate data from the Raw zone into query-ready analytical Gold tables.
 
 ---
 
 ## 6. Conclusion
 
-AWS Glue Job Bookmarks are a small switch to turn on, yet they save a lot of time and DPU budget once your Data Lake starts growing. Understanding how the three states work—and pairing them with immutable files—makes incremental ETL much simpler to run day to day.
+Neither AWS Lambda nor AWS Glue is better in every situation—it comes down to matching the compute model to your data size and latency needs. Keeping their limits in mind early makes it much easier to build pipelines that stay fast, reliable, and within budget.

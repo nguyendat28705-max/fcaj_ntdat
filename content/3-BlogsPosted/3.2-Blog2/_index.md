@@ -1,6 +1,6 @@
 ---
-title: "AWS Glue vs AWS Lambda - Which One Fits Your ETL Workload?"
-date: 2026-10-28
+title: "AWS Glue - ETL for Beginners"
+date: 2026-10-20
 weight: 2
 chapter: false
 pre: " <b> 3.2. </b> "
@@ -8,80 +8,69 @@ pre: " <b> 3.2. </b> "
 
 
 * **Author:** Nguyen Dinh Tan Loc (HelloWorld Group)
-* **Publication Date:** 28/10/2026
-* **Community Forum:** [AWS Study Group VN](https://www.facebook.com/groups/awsstudygroupfcj/permalink/2319155848849374/)
+* **Publication Date:** 20/10/2026
+* **Community Forum:** [AWS Study Group VN](https://www.facebook.com/groups/awsstudygroupfcj/permalink/2310454073052885/)
 
-![AWS Glue vs AWS Lambda](/images/3-BlogsPosted/blog2.png)
-
----
-
-## 1. Problem Statement
-
-When building serverless data pipelines on AWS, two services come up almost every time for ETL transformations: **AWS Lambda** and **AWS Glue**.
-
-Both share the usual benefits of serverless—no servers to manage, automatic scaling, and pay-as-you-go billing. Still, picking the wrong one for your workload can quickly lead to hard failures (timeouts or out-of-memory errors) or an unexpectedly high AWS bill.
-
-In this post, we compare AWS Glue and AWS Lambda side by side and walk through a simple decision checklist to help you pick the right fit.
+![AWS Glue - ETL for Beginners](/images/3-BlogsPosted/blog1.png)
 
 ---
 
-## 2. Technical Comparison Matrix
+## 1. ETL Concepts and Data Engineering Challenges
 
-| Evaluation Criteria | AWS Lambda | AWS Glue (ETL Jobs) |
-| :--- | :--- | :--- |
-| **Execution Paradigm** | Micro-container event handler | Distributed multi-node Apache Spark cluster |
-| **Maximum Timeout** | **15 minutes** (Hard quota limit) | Up to **48 hours** or unbounded |
-| **Memory Allocation (RAM)** | 128 MB to 10 GB | Dynamically provisioned via DPUs (1 DPU = 16 GB RAM + 4 vCPUs) |
-| **Ephemeral Disk Storage** | 512 MB to 10 GB (`/tmp`) | Unlimited via distributed cloud storage integration |
-| **Warmup Latency (Cold Start)** | Sub-second (hundreds of milliseconds) | 10 seconds to several minutes for Spark cluster initialization |
-| **Ideal Payload Size** | Micro-batches (< 100 MB per file) | Gigabytes to Terabytes (Enterprise Big Data) |
-| **Billing Model** | Number of invocations + millisecond runtime | DPU-hours billed to the exact second |
+In most real-world projects, data is scattered across different places—relational databases, server logs, or files sent by partners. Before that raw data can be used for reporting or analytics, it usually goes through a standard **ETL (Extract - Transform - Load)** workflow:
+
+* **Extract:** Pulling raw data from the original source systems.
+* **Transform:** Cleaning bad records, fixing data types, standardizing formats, and calculating aggregations.
+* **Load:** Writing the cleaned output into a central Data Lake or Data Warehouse for downstream analytics.
+
+When datasets grow from a few megabytes to hundreds of gigabytes or terabytes, setting up and maintaining your own Apache Spark cluster (on bare-metal servers or EC2 instances) takes a lot of operational effort. That's the problem **AWS Glue** is built to take off your plate.
 
 ---
 
-## 3. Matching Each Service to Your Workload
+## 2. What is AWS Glue?
 
-Looking at the limits above, each service naturally fits a different kind of job:
+**AWS Glue** is a managed, serverless data integration service on AWS. Instead of provisioning virtual machines, patching operating systems, or tuning Spark clusters by hand, you can focus on writing, scheduling, and running your ETL logic.
 
-### When to Choose AWS Lambda?
-AWS Lambda works best for **low-latency, event-driven tasks**:
-* **Single File Micro-batches:** When small CSV or JSON files land in S3 (`s3:ObjectCreated:*`), Lambda can run right away to validate fields, extract records, and write them to Amazon DynamoDB or Amazon RDS.
-* **Stream Message Transformation:** Consuming small batches in near real-time from Amazon Kinesis Data Streams or Amazon SQS queues.
-* **Fast Turnaround:** Workloads that need to finish within seconds, where waiting for a Spark cluster to boot up makes no sense.
+### Main Components of AWS Glue:
 
-### When to Choose AWS Glue?
-AWS Glue is a better fit for **heavy distributed batch transformations**:
-* **Large Datasets:** Processing multi-gigabyte or terabyte files that would trigger Out-Of-Memory (OOM) errors inside a single Lambda container.
-* **Complex Relational Operations:** Multi-table distributed joins, heavy group-by aggregations, or large schema normalizations.
-* **Lakehouse Format Conversion:** Converting raw files into columnar, compressed **Apache Parquet** or **ORC**, or working with open table formats like **Apache Iceberg**.
-* **Long-Running Jobs:** Pipelines whose runtime easily goes past Lambda's 15-minute ceiling.
+1. **AWS Glue Data Catalog:** A centralized metadata repository compatible with Apache Hive Metastore. It keeps track of table definitions, schemas, and where the actual files live on Amazon S3.
+2. **AWS Glue Crawlers:** Automated scanners that read through Amazon S3 folders, infer file schemas, detect partitions, and create or update tables in the Data Catalog.
+3. **AWS Glue ETL Jobs:** Serverless distributed compute jobs written in **Python** or **PySpark**. Compute capacity is measured in **DPUs (Data Processing Units)** and scales with your workload.
+4. **Glue Studio:** A visual editor that lets you build ETL flows via drag-and-drop while still giving you full access to customize the generated Spark code.
 
 ---
 
-## 4. Architecture Decision Matrix
+## 3. Step-by-Step Workflow for Authoring an AWS Glue Job
 
-If you are still unsure which one to use, walk through these four quick checks in order:
+Putting those components together, a basic AWS Glue pipeline usually follows three straightforward steps:
 
-1. *Is the input an isolated event or small file (< 100 MB) that needs immediate handling?*  
-   $\rightarrow$ **Choose AWS Lambda**.
-2. *Does the dataset reach gigabytes/terabytes or require distributed multi-node joins?*  
-   $\rightarrow$ **Choose AWS Glue**.
-3. *Is there any chance the job will run longer than 15 minutes?*  
-   $\rightarrow$ **Choose AWS Glue**.
-4. *How does cost balance out?*  
-   * For occasional small files: Lambda is cheaper because you only pay by the millisecond.
-   * For heavy datasets: Glue is more practical and cost-effective thanks to distributed parallelism, saving you from manually splitting files across thousands of concurrent Lambdas.
+### Step 1: Staging Raw Data on Amazon S3
+Upload your unprocessed CSV or JSON files to a raw prefix in an Amazon S3 bucket.
+
+### Step 2: Running Glue Crawlers for Schema Inference
+Point a Crawler at that raw S3 folder. Once the run finishes:
+* The table schema (column names and data types) is registered in the Data Catalog.
+* You can immediately test-query the external table with standard SQL using Amazon Athena.
+
+### Step 3: Configuring the Glue ETL Job
+Next, wire up the ETL pipeline in Glue Studio:
+* **Source:** Select the Data Catalog table created in Step 2.
+* **Transforms:** Apply Glue DynamicFrame or Spark DataFrame operations:
+  * Drop unused columns (`DropFields`).
+  * Fix missing values or cast data types (`ApplyMapping`).
+  * Filter out invalid records.
+* **Target:** Write the cleaned dataset to an output S3 bucket in columnar **Apache Parquet** format with Snappy compression so downstream queries run faster and scan less data.
 
 ---
 
-## 5. Hybrid Pattern in Real Pipelines
+## 4. Key Advantages of AWS Glue
 
-In practice, you don't have to pick only one—many pipelines use both together:
-* **Ingestion Layer:** AWS Lambda validates incoming payloads and handles lightweight preprocessing as soon as files hit S3 Raw.
-* **Batch Transformation:** AWS Glue runs on a schedule (via EventBridge or Step Functions) to aggregate data from the Raw zone into query-ready analytical Gold tables.
+* **No Servers to Manage:** AWS handles cluster provisioning, scaling, and teardown automatically as soon as the job finishes.
+* **Pay-as-You-Go Pricing:** You are billed per DPU-hour down to the second of actual runtime.
+* **Native AWS Integration:** Works out of the box with Amazon S3, Amazon Athena, Amazon Redshift, and AWS Lake Formation.
 
 ---
 
-## 6. Conclusion
+## 5. Conclusion
 
-Neither AWS Lambda nor AWS Glue is better in every situation—it comes down to matching the compute model to your data size and latency needs. Keeping their limits in mind early makes it much easier to build pipelines that stay fast, reliable, and within budget.
+AWS Glue removes a lot of the infrastructure setup that normally slows down distributed ETL work. If you are just getting started with data engineering on AWS, getting comfortable with the Glue Data Catalog, Crawlers, and basic PySpark jobs is a very practical first step toward building S3-based data pipelines.

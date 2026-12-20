@@ -1,6 +1,6 @@
 ---
-title: "AWS Glue Bookmarks - Cách Xử Lý Data Tăng Dần Mà Không Tốn Thêm Chi Phí"
-date: 2026-11-03
+title: "AWS Glue vs AWS Lambda - Chọn Cái Nào Cho Công Việc ETL Của Bạn?"
+date: 2026-10-28
 weight: 3
 chapter: false
 pre: " <b> 3.3. </b> "
@@ -8,76 +8,80 @@ pre: " <b> 3.3. </b> "
 
 
 * **Người thực hiện:** Nguyễn Đình Tấn Lộc (Nhóm HelloWorld)
-* **Ngày đăng bài:** 03/11/2026
-* **Diễn đàn công bố:** [Cộng đồng AWS Study Group VN](https://www.facebook.com/groups/awsstudygroupfcj/permalink/2325017111596581/)
+* **Ngày đăng bài:** 28/10/2026
+* **Diễn đàn công bố:** [Cộng đồng AWS Study Group VN](https://www.facebook.com/groups/awsstudygroupfcj/permalink/2319155848849374/)
 
-![AWS Glue Bookmarks](/images/3-BlogsPosted/blog3.png)
-
----
-
-## 1. Vấn Đề Thực Tế Trong Các Tác Vụ ETL Định Kỳ
-
-Khi vận hành một Data Lake trên Amazon S3, dữ liệu mới liên tục được đẩy vào theo luồng hoặc theo từng đợt hằng giờ, hằng ngày.
-
-Một câu hỏi rất hay gặp khi lập lịch chạy Glue ETL Job hằng đêm là:
-* **Làm sao để Job chỉ đọc những tệp tin mới thêm vào kể từ lần chạy trước?**
-* Nếu không có cách ghi nhớ, Job sẽ phải quét lại (Full Scan) toàn bộ dữ liệu cũ trong bucket mỗi lần chạy.
-
-### Chuyện gì xảy ra nếu không xử lý tăng dần (Incremental Loading)?
-1. **Tốn chi phí DPU không cần thiết:** Dữ liệu lịch sử càng tích lũy nhiều thì thời gian chạy job càng kéo dài, kéo theo hóa đơn DPU tăng lên từng ngày.
-2. **Nguy cơ trùng lặp dữ liệu (Data Duplication):** Nếu tầng lưu trữ phía sau không có cơ chế `UPSERT` hay `MERGE`, việc đọc lại tệp cũ sẽ sinh ra các bản ghi trùng lặp và làm sai lệch báo cáo.
-3. **Phải viết thêm code theo dõi thủ công:** Bạn dễ phải tự dựng thêm bảng lưu trạng thái trên DynamoDB hoặc lọc thủ công theo tiền tố ngày tháng (Prefix filtering), tốn thêm công bảo trì.
-
-Để xử lý bài toán này gọn nhẹ và không tốn thêm phí, AWS Glue có sẵn tính năng **Job Bookmarks**.
+![AWS Glue vs AWS Lambda](/images/3-BlogsPosted/blog2.png)
 
 ---
 
-## 2. Cơ Chế Hoạt Động Của AWS Glue Job Bookmarks
+## 1. Đặt Vấn Đề
 
-**AWS Glue Job Bookmarks** là tính năng tích hợp sẵn giúp ghi nhớ những phần dữ liệu đã được xử lý qua từng lần chạy của ETL job.
+Khi xây dựng các pipeline dữ liệu không máy chủ (Serverless Data Pipelines) trên AWS, hai cái tên hay được cân nhắc nhất cho bước chuyển đổi dữ liệu là **AWS Lambda** và **AWS Glue**.
 
-### Nguyên lý hoạt động:
-* **Với nguồn Amazon S3:** Khi bật Job Bookmarks, Glue lưu lại siêu dữ liệu của các đối tượng đã đọc ở lần chạy trước (như `LastModifiedTime`, phiên bản tệp và đường dẫn phân vùng). Sang lần chạy kế tiếp, Glue tự động bỏ qua tệp cũ và chỉ đưa các tệp mới vào cụm Apache Spark.
-* **Với nguồn cơ sở dữ liệu quan hệ (JDBC Source):** Job Bookmarks theo dõi cột khóa chính tăng dần (Primary Key) hoặc cột dấu thời gian cập nhật (`updated_at`) để biết lần trước đã đọc tới đâu.
+Cả hai đều có chung ưu điểm của mô hình Serverless: không cần quản trị máy chủ, tự co giãn và chỉ trả tiền khi chạy. Tuy nhiên, nếu chọn nhầm công cụ cho khối lượng dữ liệu thực tế, hệ thống rất dễ chạm giới hạn kỹ thuật (như timeout hoặc tràn RAM) hoặc bị đội chi phí không đáng có.
 
----
-
-## 3. Ba Trạng Thái Cấu Hình Của Job Bookmarks
-
-Khi cấu hình Glue Job, bạn có thể chọn 1 trong 3 chế độ tùy mục đích sử dụng:
-
-1. **Enable (Kích hoạt - Nên dùng cho môi trường Production):**
-   * Tự động lưu và cập nhật mốc trạng thái sau mỗi lần chạy thành công.
-   * Đảm bảo chỉ xử lý dữ liệu mới phát sinh và tránh đọc trùng bản ghi.
-2. **Disable (Vô hiệu hóa):**
-   * Bỏ qua lịch sử trước đó và luôn quét lại toàn bộ nguồn dữ liệu (Full Scan).
-   * Hợp lý khi cần chạy lại từ đầu để tổ chức lại Data Lake.
-3. **Pause (Tạm dừng mốc kiểm tra):**
-   * Giữ nguyên mốc trạng thái của lần chạy thành công gần nhất.
-   * Dù chạy lại bao nhiêu lần, Job vẫn chỉ đọc các tệp phát sinh từ mốc đang tạm dừng — rất tiện khi cần test hoặc debug mà không làm lệch mốc production.
+Bài viết này so sánh trực tiếp AWS Glue và AWS Lambda theo từng tiêu chí kỹ thuật, kèm một bộ câu hỏi nhanh để bạn dễ chọn dịch vụ phù hợp.
 
 ---
 
-## 4. Lợi Ích Vận Hành & Chi Phí
+## 2. So Sánh Chi Tiết Các Tiêu Chí Kỹ Thuật
 
-* **Rút ngắn thời gian chạy (Job Duration):** Thay vì mất hàng giờ đọc lại hàng trăm Gigabyte dữ liệu cũ, Glue Job chỉ mất vài phút để xử lý các tệp mới trong ngày.
-* **Giảm đáng kể chi phí DPU:** Tiền tính toán của Glue đi liền với thời gian chạy. Rút ngắn thời gian job có thể giúp giảm khoảng 70% đến 90% chi phí ETL.
-* **Không phát sinh phụ phí:** Job Bookmarks là tính năng có sẵn trong AWS Glue và được cung cấp **hoàn toàn miễn phí**.
+| Tiêu chí kỹ thuật | AWS Lambda | AWS Glue (ETL Job) |
+| :--- | :--- | :--- |
+| **Mô hình tính toán** | Đơn luồng / Container thực thi vi mô | Tính toán phân tán đa nút dựa trên Apache Spark |
+| **Thời gian chạy tối đa (Timeout)** | **15 phút** (Cố định, không thể tăng thêm) | Lên tới **48 giờ** hoặc không giới hạn |
+| **Dung lượng bộ nhớ (RAM)** | 128 MB đến 10 GB | Tự động phân bổ theo DPU (1 DPU = 16 GB RAM + 4 vCPUs) |
+| **Bộ nhớ tạm thời (Scratch Disk)** | 512 MB đến 10 GB (`/tmp`) | Không giới hạn nhờ liên kết ổ đĩa mạng phân tán |
+| **Độ trễ khởi động (Cold Start)** | Rất thấp (vài trăm mili-giây) | Mất từ 10 giây đến vài phút để khởi động cụm Spark |
+| **Kích thước dữ liệu phù hợp** | Dưới 100 MB / tệp (Micro-batch, Single record) | Từ vài Gigabyte đến hàng trăm Terabyte (Big Data) |
+| **Mô hình tính phí** | Số lượng invocations + thời gian chạy (mili-giây) | Số lượng DPU tiêu thụ theo thời gian chạy (tính theo giây) |
 
 ---
 
-## 5. Một Vài Lưu Ý Kỹ Thuật Khi Sử Dụng
+## 3. Khi Nào Nên Dùng Dịch Vụ Nào?
 
-Dù Job Bookmarks rất tiện lợi, bạn vẫn nên nhớ 3 điểm sau để tránh lỗi ngoài ý muốn:
-1. **Ưu tiên dữ liệu bất biến (Immutable Data):** Job Bookmarks theo dõi tệp mới được thêm vào. Nếu một tệp cũ bị ghi đè nội dung nhưng giữ nguyên tên và kích thước trong thời gian ngắn, Bookmark có thể bỏ sót thay đổi. Vì vậy nên luôn ghi tệp mới kèm tên riêng hoặc dấu thời gian.
-2. **Chạy bù dữ liệu (Backfilling & Rewind):** Khi logic biến đổi trong code thay đổi và bạn cần chạy lại dữ liệu cho khoảng thời gian trước đó, hãy dùng thao tác **Reset Job Bookmark** trên AWS Console hoặc AWS CLI:
-   ```bash
-   aws glue reset-job-bookmark --job-name my-daily-etl-job
-   ```
-3. **Định dạng tệp hỗ trợ:** Job Bookmarks hoạt động ổn định nhất với các định dạng quen thuộc trên S3 như JSON, CSV, Apache Parquet, Apache ORC và Avro.
+Nhìn vào bảng giới hạn phía trên, có thể thấy mỗi dịch vụ sinh ra cho một nhóm bài toán khá tách bạch:
+
+### Khi nào nên chọn AWS Lambda?
+AWS Lambda rất phù hợp với các luồng **hướng sự kiện (Event-driven)** cần phản hồi nhanh:
+* **Xử lý tệp nhỏ, đơn lẻ:** Khi một tệp CSV hoặc JSON vài Megabyte vừa được tải lên S3 (`s3:ObjectCreated:*`), Lambda có thể chạy ngay để kiểm tra hợp lệ (Validation), bóc tách dữ liệu và ghi vào Amazon DynamoDB hoặc Amazon RDS.
+* **Xử lý luồng sự kiện gần thời gian thực:** Đóng vai trò consumer đọc các lô bản ghi nhỏ từ Amazon Kinesis Data Streams hoặc Amazon SQS.
+* **Cần độ trễ thấp:** Các tác vụ cần hoàn tất trong vài giây mà không thể chờ khởi động cụm Spark.
+
+### Khi nào nên chọn AWS Glue?
+AWS Glue là lựa chọn hợp lý hơn hẳn cho các bài toán **xử lý lô dữ liệu lớn (Heavy Batch ETL)**:
+* **Dữ liệu vượt quá sức chứa RAM đơn lẻ:** Khi tệp đầu vào lên tới hàng chục Gigabyte, nạp hết vào một hàm Lambda sẽ gây lỗi tràn bộ nhớ (Out-of-Memory). Cụm Spark của Glue sẽ chia nhỏ thành các partition và xử lý song song trên nhiều worker.
+* **Phép biến đổi phức tạp:** Cần JOIN nhiều bảng lịch sử lớn, gom nhóm (Aggregation) nặng hoặc chuẩn hóa lại schema trên tập dữ liệu lớn.
+* **Chuyển đổi định dạng lưu trữ Data Lake:** Chuyển dữ liệu thô sang định dạng dạng cột nén như **Apache Parquet**, **ORC** hoặc làm việc với định dạng bảng mở như **Apache Iceberg**.
+* **Thời gian chạy dài:** Các tác vụ xử lý dễ vượt quá giới hạn 15 phút của Lambda.
+
+---
+
+## 4. Ma Trận Quyết Định Kiến Trúc (Architecture Decision Matrix)
+
+Nếu vẫn đang phân vân, bạn có thể rà nhanh theo 4 câu hỏi dưới đây:
+
+1. *Dữ liệu đầu vào là sự kiện đơn lẻ hay tệp nhỏ (< 100 MB) và cần xử lý ngay lập tức?*  
+   $\rightarrow$ **Chọn AWS Lambda**.
+2. *Dữ liệu có dung lượng từ hàng Gigabyte trở lên hoặc cần JOIN nhiều tập dữ liệu lớn?*  
+   $\rightarrow$ **Chọn AWS Glue**.
+3. *Tác vụ tính toán có nguy cơ chạy vượt quá 15 phút?*  
+   $\rightarrow$ **Chọn AWS Glue**.
+4. *Xét về chi phí:*  
+   * Với tệp nhỏ chạy rải rác: Lambda tiết kiệm hơn vì tính tiền theo mili-giây.
+   * Với dữ liệu lớn cần Spark: Glue hợp lý và gọn hơn vì chạy song song sẵn, không phải tự chia nhỏ tệp để gọi hàng ngàn Lambda cùng lúc.
+
+---
+
+## 5. Mô Hình Kiến Trúc Kết Hợp
+
+Trong các hệ thống thực tế, bạn không nhất thiết phải chọn một bỏ một — hai dịch vụ này thường đi chung với nhau theo từng tầng:
+* **Tầng thu nạp (Ingestion):** AWS Lambda làm bước lọc và kiểm tra nhanh ngay khi tệp mới lên S3 Raw.
+* **Tầng tổng hợp (Batch Enrichment):** AWS Glue chạy định kỳ (theo lịch EventBridge hoặc Step Functions) để biến đổi dữ liệu từ S3 Raw sang S3 Gold phục vụ phân tích.
 
 ---
 
 ## 6. Lời Kết
 
-AWS Glue Job Bookmarks chỉ là một tùy chọn nhỏ khi cấu hình job, nhưng lại giúp tiết kiệm rất nhiều thời gian chạy và chi phí DPU khi Data Lake lớn dần. Chỉ cần hiểu rõ 3 trạng thái cấu hình và giữ nguyên tắc ghi tệp bất biến, việc xử lý dữ liệu tăng dần trên AWS sẽ nhẹ nhàng hơn rất nhiều.
+Không có dịch vụ nào thắng tuyệt đối trong mọi trường hợp — quan trọng là chọn đúng công cụ với dung lượng dữ liệu và yêu cầu độ trễ của bài toán. Nắm rõ giới hạn của AWS Lambda và AWS Glue từ đầu sẽ giúp bạn thiết kế pipeline gọn, ổn định và dễ kiểm soát chi phí hơn nhiều.
